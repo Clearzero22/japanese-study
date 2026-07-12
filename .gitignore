@@ -1,8 +1,6 @@
+imgui.ini
+*.mp3
 build/
 .vs/
 *.user
 *.suo
-.DS_Store
-Thumbs.db
-fonts/
-vcpkg_installed/
