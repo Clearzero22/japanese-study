@@ -1,4 +1,4 @@
-// Japanese Study App - ImGui + DirectX11 + SAPI TTS
+// Japanese Study App - ImGui + DirectX11 + Edge TTS
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
@@ -10,10 +10,7 @@
 #include <vector>
 #include <ctime>
 #include <algorithm>
-#include <sapi.h>
-#include <mmsystem.h>
-
-#pragma comment(lib, "winmm.lib")
+#include "edge_tts/edge_tts.h"
 
 // ============================================================
 // 1. Data Types
@@ -148,88 +145,7 @@ static std::vector<Word> BuildVocabulary() {
     };
 }
 
-// ============================================================
-// 3. TTS Engine (SAPI)
-// ============================================================
-class TTSEngine {
-    ISpVoice* pVoice = nullptr;
-    bool japaneseAvailable = false;
-    std::string currentVoiceName;
-    bool isSpeaking = false;
 
-public:
-    bool Init() {
-        if (FAILED(::CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)))
-            return false;
-        if (FAILED(CoCreateInstance(CLSID_SpVoice, NULL, CLSCTX_ALL, IID_ISpVoice, (void**)&pVoice)))
-            return false;
-
-        // 扫描可用日语语音
-        ISpObjectTokenCategory* pCategory = nullptr;
-        if (SUCCEEDED(CoCreateInstance(CLSID_SpObjectTokenCategory, NULL, CLSCTX_ALL, IID_ISpObjectTokenCategory, (void**)&pCategory))) {
-            pCategory->SetId(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices", FALSE);
-            IEnumSpObjectTokens* pEnum = nullptr;
-            if (SUCCEEDED(pCategory->EnumTokens(NULL, NULL, &pEnum))) {
-                ULONG count = 0;
-                pEnum->GetCount(&count);
-                for (ULONG i = 0; i < count; i++) {
-                    ISpObjectToken* pToken = nullptr;
-                    if (SUCCEEDED(pEnum->Next(1, &pToken, NULL))) {
-                        WCHAR* pszDesc = nullptr;
-                        if (SUCCEEDED(pToken->GetStringValue(L"", &pszDesc))) {
-                            std::wstring desc(pszDesc);
-                            if (desc.find(L"Japanese") != std::wstring::npos || desc.find(L"ja-") != std::wstring::npos) {
-                                japaneseAvailable = true;
-                                char buf[256];
-                                WideCharToMultiByte(CP_UTF8, 0, pszDesc, -1, buf, 256, NULL, NULL);
-                                currentVoiceName = buf;
-                            }
-                            ::CoTaskMemFree(pszDesc);
-                        }
-                        pToken->Release();
-                    }
-                }
-                pEnum->Release();
-            }
-            pCategory->Release();
-        }
-        return true;
-    }
-
-    void Shutdown() {
-        if (pVoice) { pVoice->Release(); pVoice = nullptr; }
-        ::CoUninitialize();
-    }
-
-    bool JapaneseAvailable() { return japaneseAvailable; }
-
-    void Speak(const std::string& text) {
-        if (!pVoice) return;
-        isSpeaking = true;
-        int len = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, NULL, 0);
-        std::wstring wtext(len, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, &wtext[0], len);
-        pVoice->Speak(wtext.c_str(), SPF_ASYNC | SPF_IS_NOT_XML, NULL);
-        // 等待播放直到 "stop" 或播完
-    }
-
-    void SpeakSync(const std::string& text) {
-        if (!pVoice) return;
-        isSpeaking = true;
-        int len = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, NULL, 0);
-        std::wstring wtext(len, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, &wtext[0], len);
-        pVoice->Speak(wtext.c_str(), SPF_DEFAULT, NULL);
-        isSpeaking = false;
-    }
-
-    void Stop() {
-        if (pVoice) pVoice->Speak(NULL, SPF_PURGEBEFORESPEAK, NULL);
-        isSpeaking = false;
-    }
-
-    bool IsSpeaking() { return isSpeaking; }
-};
 
 // ============================================================
 // 4. Application
@@ -244,7 +160,7 @@ struct App {
     // Core
     std::vector<Word> vocabulary;
     std::vector<Word*> filteredWords;
-    TTSEngine tts;
+    edge_tts::EdgeTTS tts;
     AppMode mode = AppMode::MainMenu;
 
     // Flashcard
@@ -378,7 +294,7 @@ static void RenderMainMenu() {
     int mastered = 0;
     for (auto& w : g_app.vocabulary) if (w.mastered >= 3) mastered++;
     ImGui::Text("  词库: %d 词 | 已掌握: %d/%d", total, mastered, total);
-    ImGui::Text("  日语语音: %s", g_app.tts.JapaneseAvailable() ? "✅ 可用" : "❌ 未安装");
+    ImGui::Text("  语音: %s", g_app.tts.IsAvailable() ? "✅ Edge TTS (在线)" : "❌ 未初始化");
 
     ImGui::End();
 }
@@ -655,14 +571,13 @@ static void RenderSettings() {
 
     ImGui::Text("语音设置");
     ImGui::Separator();
-    if (g_app.tts.JapaneseAvailable()) {
-        ImGui::TextColored(ImVec4(0, 1, 0, 1), "✅ 日语语音已安装");
+    bool edgeOk = g_app.tts.IsAvailable();
+    if (edgeOk) {
+        ImGui::TextColored(ImVec4(0, 1, 0, 1), "✅ Edge TTS (ja-JP-NanamiNeural)");
     } else {
-        ImGui::TextColored(ImVec4(1, 1, 0, 1), "❌ 未检测到日语语音");
-        ImGui::TextWrapped("请安装日语语音包：");
-        ImGui::TextWrapped("设置 → 时间和语言 → 语言 → 添加日语语言包");
-        ImGui::TextWrapped("或使用 Windows Update 下载日语 TTS 语音。");
+        ImGui::TextColored(ImVec4(1, 0.5f, 0, 1), "⚠ Edge TTS 未初始化");
     }
+    ImGui::TextWrapped("使用微软在线神经语音合成，需要网络连接。");
     ImGui::Dummy(ImVec2(0, 10));
 
     if (ImGui::Button("测试语音", ImVec2(200, 36))) {

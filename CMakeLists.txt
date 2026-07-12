@@ -5,6 +5,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(imgui CONFIG REQUIRED)
+find_package(Boost REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(nlohmann_json REQUIRED)
+
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../edge-tts-cpp" "${CMAKE_CURRENT_BINARY_DIR}/edge-tts-cpp")
 
 add_executable(japanese-study WIN32 src/main.cpp)
 
@@ -14,12 +19,13 @@ target_link_libraries(japanese-study PRIVATE
     d3dcompiler
     dxgi
     ole32
-    sapi
+    edge_tts
 )
 
 target_compile_definitions(japanese-study PRIVATE
     UNICODE
     _UNICODE
+    _WIN32_WINNT=0x0601
 )
 
 if(MSVC)
